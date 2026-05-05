@@ -52,6 +52,7 @@ module MED
   use esmFldsExchange_ufs_mod  , only : esmFldsExchange_ufs
   use esmFldsExchange_cesm_mod , only : esmFldsExchange_cesm
   use esmFldsExchange_hafs_mod , only : esmFldsExchange_hafs
+  use esmFldsExchange_accessesm_mod , only : esmFldsExchange_accessesm
   use med_phases_profile_mod   , only : med_phases_profile_finalize
   use shr_log_mod              , only : shr_log_error
   use med_ufs_trace_wrapper_mod, only : ufs_trace_init_wrapper, ufs_trace_wrapper, ufs_trace_finalize_wrapper
@@ -859,6 +860,9 @@ contains
        if (ChkErr(rc,__LINE__,u_FILE_u)) return
     else if (trim(coupling_mode) == 'hafs') then
        call esmFldsExchange_hafs(gcomp, phase='advertise', rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+    else if (trim(coupling_mode) == 'access-esm') then
+       call esmFldsExchange_accessesm(gcomp, phase='advertise', rc=rc)
        if (ChkErr(rc,__LINE__,u_FILE_u)) return
     else
        call shr_log_error(trim(coupling_mode)//' is not a valid coupling_mode', rc=rc)
@@ -1898,6 +1902,9 @@ contains
       else if (trim(coupling_mode) == 'hafs') then
          call esmFldsExchange_hafs(gcomp, phase='initialize', rc=rc)
          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+     else if (trim(coupling_mode) == 'access-esm') then
+          call esmFldsExchange_accessesm(gcomp, phase='initialize', rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
       end if
 
       if (maintask) then
