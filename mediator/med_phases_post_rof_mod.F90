@@ -56,8 +56,9 @@ module med_phases_post_rof_mod
   logical :: remove_negative_runoff_glc
   logical :: spread_rofi_nh, spread_rofi_sh
 
-  character(len=9), parameter :: fields_to_remove_negative_runoff_lnd_liq(1) = &
-       ['Forr_rofl']
+  character(len=9), parameter :: fields_to_remove_negative_runoff_lnd_liq(2) = &
+       ['Forr_rofl', &
+        'Forr_rofs']
   character(len=9), parameter :: fields_to_remove_negative_runoff_lnd_ice(1) = &
        ['Forr_rofi']
   character(len=13), parameter :: fields_to_remove_negative_runoff_glc(2) = &
