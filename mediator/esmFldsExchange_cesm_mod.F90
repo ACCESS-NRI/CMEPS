@@ -2015,34 +2015,82 @@ contains
     ! ---------------------------------------------------------------------
     ! to ocn: merge zonal and meridional surface stress from ice and (atm or med)
     ! ---------------------------------------------------------------------
-    if (phase == 'advertise') then
-       call addfld_to(compocn , 'Foxx_taux')
-       call addfld_from(compice , 'Fioi_taux')
-       call addfld_aoflux('Faox_taux')
-    else
-       if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_taux', rc=rc)) then
-          if (fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_taux', rc=rc)) then
+    if (is_local%wrap%compute_iostress) then
+       ! ice-ocean stress computed in the mediator (med_phases_aofluxes_mod) from the
+       ! ice-ocean drag coefficient and ice and ocean velocities
+       if (phase == 'advertise') then
+          call addfld_to(compocn , 'Foxx_taux')
+          call addfld_to(compocn , 'Foxx_tauy')
+          call addfld_from(compice , 'Si_cdn_ocn')
+          call addfld_from(compice , 'Si_u')
+          call addfld_from(compice , 'Si_v')
+          call addfld_aoflux('Faox_taux')
+          call addfld_aoflux('Faox_tauy')
+          call addfld_aoflux('Fiox_taux')
+          call addfld_aoflux('Fiox_tauy')
+          ! diagnostic: difference from the ice-ocean stress computed by the ice
+          call addfld_from(compice , 'Fioi_taux')
+          call addfld_from(compice , 'Fioi_tauy')
+          call addfld_aoflux('Fiox_taux_diff')
+          call addfld_aoflux('Fiox_tauy_diff')
+       else
+          if ( fldchk(is_local%wrap%FBimp(compice,compice), 'Si_cdn_ocn', rc=rc) .and. &
+               fldchk(is_local%wrap%FBimp(compice,compice), 'Si_u'      , rc=rc) .and. &
+               fldchk(is_local%wrap%FBimp(compice,compice), 'Si_v'      , rc=rc)) then
+             call addmap_from(compice, 'Si_cdn_ocn', compocn, mapfcopy, 'unset', 'unset')
+             call addmap_from(compice, 'Si_u'      , compocn, mapfcopy, 'unset', 'unset')
+             call addmap_from(compice, 'Si_v'      , compocn, mapfcopy, 'unset', 'unset')
+          end if
+          ! ice-computed stress mapped for the diagnostic difference only (not merged)
+          if ( fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_taux', rc=rc) .and. &
+               fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_tauy', rc=rc)) then
              call addmap_from(compice, 'Fioi_taux', compocn, mapfcopy, 'unset', 'unset')
-             call addmrg_to(compocn, 'Foxx_taux', &
-                  mrg_from=compice, mrg_fld='Fioi_taux', mrg_type='merge', mrg_fracname='ifrac')
-          end if
-          call addmrg_to(compocn, 'Foxx_taux', &
-               mrg_from=compmed, mrg_fld='Faox_taux', mrg_type='merge', mrg_fracname='ofrac')
-       end if
-    end if
-    if (phase == 'advertise') then
-       call addfld_to(compocn , 'Foxx_tauy')
-       call addfld_from(compice , 'Fioi_tauy')
-       call addfld_aoflux('Faox_tauy')
-    else
-       if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_tauy', rc=rc)) then
-          if (fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_tauy', rc=rc)) then
              call addmap_from(compice, 'Fioi_tauy', compocn, mapfcopy, 'unset', 'unset')
-             call addmrg_to(compocn, 'Foxx_tauy', &
-                  mrg_from=compice, mrg_fld='Fioi_tauy', mrg_type='merge', mrg_fracname='ifrac')
           end if
-          call addmrg_to(compocn, 'Foxx_tauy', &
-               mrg_from=compmed, mrg_fld='Faox_tauy', mrg_type='merge', mrg_fracname='ofrac')
+          if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_taux', rc=rc)) then
+             call addmrg_to(compocn, 'Foxx_taux', &
+                  mrg_from=compmed, mrg_fld='Fiox_taux', mrg_type='merge', mrg_fracname='ifrac')
+             call addmrg_to(compocn, 'Foxx_taux', &
+                  mrg_from=compmed, mrg_fld='Faox_taux', mrg_type='merge', mrg_fracname='ofrac')
+          end if
+          if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_tauy', rc=rc)) then
+             call addmrg_to(compocn, 'Foxx_tauy', &
+                  mrg_from=compmed, mrg_fld='Fiox_tauy', mrg_type='merge', mrg_fracname='ifrac')
+             call addmrg_to(compocn, 'Foxx_tauy', &
+                  mrg_from=compmed, mrg_fld='Faox_tauy', mrg_type='merge', mrg_fracname='ofrac')
+          end if
+       end if
+    else
+       ! ice-ocean stress exported by the ice
+       if (phase == 'advertise') then
+          call addfld_to(compocn , 'Foxx_taux')
+          call addfld_from(compice , 'Fioi_taux')
+          call addfld_aoflux('Faox_taux')
+       else
+          if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_taux', rc=rc)) then
+             if (fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_taux', rc=rc)) then
+                call addmap_from(compice, 'Fioi_taux', compocn, mapfcopy, 'unset', 'unset')
+                call addmrg_to(compocn, 'Foxx_taux', &
+                     mrg_from=compice, mrg_fld='Fioi_taux', mrg_type='merge', mrg_fracname='ifrac')
+             end if
+             call addmrg_to(compocn, 'Foxx_taux', &
+                  mrg_from=compmed, mrg_fld='Faox_taux', mrg_type='merge', mrg_fracname='ofrac')
+          end if
+       end if
+       if (phase == 'advertise') then
+          call addfld_to(compocn , 'Foxx_tauy')
+          call addfld_from(compice , 'Fioi_tauy')
+          call addfld_aoflux('Faox_tauy')
+       else
+          if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_tauy', rc=rc)) then
+             if (fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_tauy', rc=rc)) then
+                call addmap_from(compice, 'Fioi_tauy', compocn, mapfcopy, 'unset', 'unset')
+                call addmrg_to(compocn, 'Foxx_tauy', &
+                     mrg_from=compice, mrg_fld='Fioi_tauy', mrg_type='merge', mrg_fracname='ifrac')
+             end if
+             call addmrg_to(compocn, 'Foxx_tauy', &
+                  mrg_from=compmed, mrg_fld='Faox_tauy', mrg_type='merge', mrg_fracname='ofrac')
+          end if
        end if
     end if
     ! ---------------------------------------------------------------------

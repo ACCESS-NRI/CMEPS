@@ -177,6 +177,7 @@ module med_internalstate_mod
 
     ! Mediator field bundles and other info for atm/ocn flux computation
     character(len=CS)      :: aoflux_grid                        ! 'ogrid', 'agrid' or 'xgrid'
+    logical                :: compute_iostress = .false.         ! compute ice-ocean stress in mediator
     type(ESMF_Mesh)        :: aoflux_mesh                        ! Mesh used for atm/ocn flux computation
     type(ESMF_FieldBundle) :: FBMed_aoflux_a                     ! Ocn/Atm flux output fields on atm grid
     type(ESMF_FieldBundle) :: FBMed_aoflux_o                     ! Ocn/Atm flux output fields on ocn grid

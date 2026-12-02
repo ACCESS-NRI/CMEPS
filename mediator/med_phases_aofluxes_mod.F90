@@ -21,13 +21,15 @@ module med_phases_aofluxes_mod
   use ESMF                  , only : ESMF_REGRIDMETHOD_PATCH, ESMF_REGRIDMETHOD_BILINEAR, ESMF_COORDSYS_CART
   use ESMF                  , only : ESMF_TERMORDER_SRCSEQ, ESMF_REGION_TOTAL, ESMF_MESHLOC_ELEMENT, ESMF_MAXSTR
   use ESMF                  , only : ESMF_XGRIDSIDE_B, ESMF_XGRIDSIDE_A, ESMF_END_ABORT, ESMF_LOGERR_PASSTHRU
+  use ESMF                  , only : ESMF_VM, ESMF_VMReduce, ESMF_REDUCE_SUM
+  use ESMF                  , only : ESMF_Clock, ESMF_Time, ESMF_ClockGet, ESMF_TimeGet
   use ESMF                  , only : ESMF_Mesh, ESMF_MeshGet, ESMF_XGrid, ESMF_XGridCreate, ESMF_TYPEKIND_R8
   use ESMF                  , only : ESMF_LogWrite, ESMF_LOGMSG_INFO, ESMF_SUCCESS
   use ESMF                  , only : ESMF_Finalize, ESMF_LogFoundError
   use ESMF                  , only : ESMF_XGridGet, ESMF_MeshCreate, ESMF_MeshWrite, ESMF_KIND_R8
   use med_kind_mod          , only : CX=>SHR_KIND_CX, CS=>SHR_KIND_CS, CL=>SHR_KIND_CL, R8=>SHR_KIND_R8
   use med_internalstate_mod , only : InternalState, maintask, logunit
-  use med_internalstate_mod , only : compatm, compocn, compwav, coupling_mode, aoflux_code, mapconsd, mapconsf, mapfcopy
+  use med_internalstate_mod , only : compatm, compocn, compice, compwav, coupling_mode, aoflux_code, mapconsd, mapconsf, mapfcopy
   use med_constants_mod     , only : dbug_flag    => med_constants_dbug_flag
   use med_utils_mod         , only : memcheck     => med_memcheck
   use med_utils_mod         , only : chkerr       => med_utils_chkerr
@@ -37,9 +39,11 @@ module med_phases_aofluxes_mod
 #ifndef CESMCOUPLED
   use ufs_const_mod         , only : rearth => SHR_CONST_REARTH
   use ufs_const_mod         , only : pi => SHR_CONST_PI
+  use ufs_const_mod         , only : rhosw => SHR_CONST_RHOSW
 #else
   use shr_const_mod         , only : rearth => SHR_CONST_REARTH
   use shr_const_mod         , only : pi => SHR_CONST_PI
+  use shr_const_mod         , only : rhosw => SHR_CONST_RHOSW
 #endif
   use shr_log_mod           , only : shr_log_error
   implicit none
@@ -64,6 +68,7 @@ module med_phases_aofluxes_mod
   private :: med_aofluxes_init_ogrid
   private :: med_aofluxes_init_agrid
   private :: med_aofluxes_init_xgrid
+  private :: med_aofluxes_iostress_diag
   private :: med_aofluxes_map_ogrid2xgrid_input
   private :: med_aofluxes_map_agrid2xgrid_input
   private :: med_aofluxes_map_ogrid2agrid_input
@@ -105,6 +110,14 @@ module med_phases_aofluxes_mod
   type(ESMF_Field)       :: field_x
 
   type aoflux_in_type
+
+     ! input: ice
+     real(R8) , pointer :: uice        (:) => null() ! ice velocity, zonal
+     real(R8) , pointer :: vice        (:) => null() ! ice velocity, meridional
+     real(R8) , pointer :: cdn_ocn     (:) => null() ! ice-ocn drag coefficient
+     real(R8) , pointer :: taux_ice    (:) => null() ! ice-ocn stress computed by ice, zonal
+     real(R8) , pointer :: tauy_ice    (:) => null() ! ice-ocn stress computed by ice, meridional
+
      ! input: ocn
      real(R8) , pointer :: uocn        (:) => null() ! ocn velocity, zonal
      real(R8) , pointer :: vocn        (:) => null() ! ocn velocity, meridional
@@ -138,6 +151,10 @@ module med_phases_aofluxes_mod
      real(R8) , pointer :: evap        (:) => null() ! water flux: evaporation
      real(R8) , pointer :: taux        (:) => null() ! wind stress, zonal
      real(R8) , pointer :: tauy        (:) => null() ! wind stress, meridional
+     real(R8) , pointer :: taux_i      (:) => null() ! ice-ocn stress on ocn per unit ice area, zonal
+     real(R8) , pointer :: tauy_i      (:) => null() ! ice-ocn stress on ocn per unit ice area, meridional
+     real(R8) , pointer :: taux_i_diff (:) => null() ! diagnostic: taux_i minus ice-computed stress
+     real(R8) , pointer :: tauy_i_diff (:) => null() ! diagnostic: tauy_i minus ice-computed stress
      real(R8) , pointer :: tref        (:) => null() ! diagnostic: 2m ref T
      real(R8) , pointer :: qref        (:) => null() ! diagnostic: 2m ref Q
      real(R8) , pointer :: u10         (:) => null() ! diagnostic: 10m wind speed
@@ -558,6 +575,31 @@ contains
     ! ------------------------
     call set_aoflux_out_pointers(is_local%wrap%FBMed_aoflux_o, lsize, aoflux_out, rc=rc)
     if (chkerr(rc,__LINE__,u_FILE_u)) return
+
+    ! ------------------------
+    ! input and output fields for ice-ocean stress (ocn grid only)
+    ! ------------------------
+    if (is_local%wrap%compute_iostress) then
+       call fldbun_getfldptr(is_local%wrap%FBImp(compice,compocn), 'Si_cdn_ocn', aoflux_in%cdn_ocn, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBImp(compice,compocn), 'Si_u', aoflux_in%uice, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBImp(compice,compocn), 'Si_v', aoflux_in%vice, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBMed_aoflux_o, 'Fiox_taux', aoflux_out%taux_i, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBMed_aoflux_o, 'Fiox_tauy', aoflux_out%tauy_i, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       ! diagnostic difference from the stress computed by the ice
+       call fldbun_getfldptr(is_local%wrap%FBImp(compice,compocn), 'Fioi_taux', aoflux_in%taux_ice, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBImp(compice,compocn), 'Fioi_tauy', aoflux_in%tauy_ice, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBMed_aoflux_o, 'Fiox_taux_diff', aoflux_out%taux_i_diff, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call fldbun_getfldptr(is_local%wrap%FBMed_aoflux_o, 'Fiox_tauy_diff', aoflux_out%tauy_i_diff, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+    end if
 
     ! ------------------------
     ! set aoflux computational mask on ocn grid
@@ -1013,6 +1055,7 @@ contains
     real(r8), parameter      :: p0 = 100000.0_r8           ! reference pressure in Pa
     real(r8), parameter      :: rcp = 0.286_r8             ! gas constant of air / specific heat capacity at a constant pressure
     real(r8), parameter      :: rdair = 287.058_r8         ! dry air gas constant in J/K/kg
+    real(r8)                 :: du, dv, vrel               ! ice-ocean velocity difference and drag factor
     integer                  :: maptype
     type(ESMF_Field)         :: field_src
     type(ESMF_Field)         :: field_dst
@@ -1081,6 +1124,34 @@ contains
              aoflux_in%dens(n) = aoflux_in%pbot(n)/(rdair*(1.0_r8 + 0.608_r8*aoflux_in%shum(n))*aoflux_in%tbot(n))
           end if
        end do
+    end if
+
+    !----------------------------------
+    ! Ice-ocean stress on the ocean, per unit ice area (merged with ifrac),
+    ! quadratic drag with zero turning angle, consistent with CICE dyn_finish
+    !----------------------------------
+
+    if (is_local%wrap%compute_iostress) then
+       do n = 1,aoflux_in%lsize
+          if (aoflux_in%mask(n) /= 0.0_r8) then
+             du = aoflux_in%uice(n) - aoflux_in%uocn(n)
+             dv = aoflux_in%vice(n) - aoflux_in%vocn(n)
+             vrel = rhosw * aoflux_in%cdn_ocn(n) * sqrt(du*du + dv*dv)
+             aoflux_out%taux_i(n) = vrel * du
+             aoflux_out%tauy_i(n) = vrel * dv
+             ! diagnostic: both are per unit ice area on the same (lat-lon) basis
+             aoflux_out%taux_i_diff(n) = aoflux_out%taux_i(n) - aoflux_in%taux_ice(n)
+             aoflux_out%tauy_i_diff(n) = aoflux_out%tauy_i(n) - aoflux_in%tauy_ice(n)
+          else
+             aoflux_out%taux_i(n) = 0.0_r8
+             aoflux_out%tauy_i(n) = 0.0_r8
+             aoflux_out%taux_i_diff(n) = 0.0_r8
+             aoflux_out%tauy_i_diff(n) = 0.0_r8
+          end if
+       end do
+
+       call med_aofluxes_iostress_diag(gcomp, aoflux_in, aoflux_out, rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
     end if
 
     !----------------------------------
@@ -1741,6 +1812,95 @@ end subroutine med_aofluxes_map_ogrid2xgrid_input
     end if
 
   end subroutine set_aoflux_out_pointers
+
+  !================================================================================
+  subroutine med_aofluxes_iostress_diag(gcomp, aoflux_in, aoflux_out, rc)
+
+    ! Log the hemispheric difference between the ice-ocean stress computed in the
+    ! mediator and the stress computed by the ice, as a percentage:
+    !   100 * sum(area*|tau_med - tau_ice|) / sum(area*|tau_ice|)
+    ! over ice-covered cells (where either stress is non-zero). Both stresses are
+    ! per unit ice area, so this is an area-weighted mean over ice-covered cells.
+
+    ! Arguments
+    type(ESMF_GridComp)   , intent(inout) :: gcomp
+    type(aoflux_in_type)  , intent(in)    :: aoflux_in
+    type(aoflux_out_type) , intent(in)    :: aoflux_out
+    integer               , intent(out)   :: rc
+
+    ! Local variables
+    type(InternalState)    :: is_local
+    type(ESMF_VM)          :: vm
+    type(ESMF_Clock)       :: clock
+    type(ESMF_Time)        :: currTime
+    character(len=CS)      :: timestr
+    real(r8), pointer      :: lats(:)
+    integer, parameter     :: nsum = 4
+    real(r8)               :: lsum(nsum,2), gsum(nsum,2) ! (quantity, hemisphere 1=N 2=S)
+    real(r8)               :: lsum1d(2*nsum), gsum1d(2*nsum)
+    real(r8)               :: magdiff, magice, magmed, area
+    real(r8)               :: pct, meanice, meanmed
+    integer                :: n, h
+    character(len=1), parameter :: hemname(2) = (/'N','S'/)
+    character(*), parameter :: subname = '(med_aofluxes_iostress_diag) '
+    !-----------------------------------------------------------------------
+
+    rc = ESMF_SUCCESS
+
+    nullify(is_local%wrap)
+    call ESMF_GridCompGetInternalState(gcomp, is_local, rc)
+    if (chkerr(rc,__LINE__,u_FILE_u)) return
+
+    ! aoflux grid is the ocean grid (compute_iostress requires aoflux_grid = ogrid)
+    lats => is_local%wrap%mesh_info(compocn)%lats
+
+    ! local sums: 1 = area*|diff|, 2 = area*|tau_ice|, 3 = area*|tau_med|, 4 = area
+    lsum(:,:) = 0.0_r8
+    do n = 1,aoflux_in%lsize
+       if (aoflux_in%mask(n) == 0) cycle
+       magice = sqrt(aoflux_in%taux_ice(n)**2 + aoflux_in%tauy_ice(n)**2)
+       magmed = sqrt(aoflux_out%taux_i(n)**2  + aoflux_out%tauy_i(n)**2)
+       if (magice <= 0.0_r8 .and. magmed <= 0.0_r8) cycle  ! no ice
+       magdiff = sqrt(aoflux_out%taux_i_diff(n)**2 + aoflux_out%tauy_i_diff(n)**2)
+       area = aoflux_in%garea(n)
+       if (lats(n) >= 0.0_r8) then
+          h = 1
+       else
+          h = 2
+       end if
+       lsum(1,h) = lsum(1,h) + area*magdiff
+       lsum(2,h) = lsum(2,h) + area*magice
+       lsum(3,h) = lsum(3,h) + area*magmed
+       lsum(4,h) = lsum(4,h) + area
+    end do
+
+    call ESMF_GridCompGet(gcomp, vm=vm, clock=clock, rc=rc)
+    if (chkerr(rc,__LINE__,u_FILE_u)) return
+    lsum1d = reshape(lsum, (/2*nsum/))
+    call ESMF_VMReduce(vm, lsum1d, gsum1d, 2*nsum, ESMF_REDUCE_SUM, 0, rc=rc)
+    if (chkerr(rc,__LINE__,u_FILE_u)) return
+    gsum = reshape(gsum1d, (/nsum,2/))
+
+    if (maintask) then
+       call ESMF_ClockGet(clock, currTime=currTime, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       call ESMF_TimeGet(currTime, timeString=timestr, rc=rc)
+       if (chkerr(rc,__LINE__,u_FILE_u)) return
+       do h = 1,2
+          if (gsum(4,h) > 0.0_r8 .and. gsum(2,h) > 0.0_r8) then
+             pct     = 100.0_r8 * gsum(1,h) / gsum(2,h)
+             meanice = gsum(2,h) / gsum(4,h)
+             meanmed = gsum(3,h) / gsum(4,h)
+             write(logunit,'(a,a,1x,a1,a,f9.3,a,2es12.4,a,es12.4)') trim(subname), trim(timestr), hemname(h), &
+                  ' iostress |med-ice|/|ice| (%) =', pct, &
+                  '  mean |tau| ice,med (N/m2) =', meanice, meanmed, '  ice area (m2) =', gsum(4,h)
+          else
+             write(logunit,'(a,a,1x,a1,a)') trim(subname), trim(timestr), hemname(h), ' iostress: no ice'
+          end if
+       end do
+    end if
+
+  end subroutine med_aofluxes_iostress_diag
 
   !================================================================================
   subroutine fldbun_getfldptr(fldbun, fldname, fldptr, xgrid, rc)

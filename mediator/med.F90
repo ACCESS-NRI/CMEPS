@@ -798,6 +798,20 @@ contains
     end if
     is_local%wrap%aoflux_grid = trim(cvalue)
 
+    ! Determine if ice-ocean stress is computed in the mediator (from ice drag coefficient
+    ! and ice/ocean velocities) rather than using the stress exported by the ice
+    call NUOPC_CompAttributeGet(gcomp, name='compute_iostress', value=cvalue, isPresent=isPresent, isSet=isSet, rc=rc)
+    if (chkerr(rc,__LINE__,u_FILE_u)) return
+    if (isPresent .and. isSet) then
+       read(cvalue,*) is_local%wrap%compute_iostress
+    else
+       is_local%wrap%compute_iostress = .false.
+    end if
+    if (is_local%wrap%compute_iostress .and. trim(is_local%wrap%aoflux_grid) /= 'ogrid') then
+       call shr_log_error(trim(subname)//' ERROR: compute_iostress requires aoflux_grid = ogrid', rc=rc)
+       return
+    end if
+
     ! Determine aoflux scheme that will be used to compute atmosphere-ocean fluxes [cesm|ccpp]
     ! TODO: If ccpp is not available it will be always run in cesm mode independent from aoflux_code option
     call NUOPC_CompAttributeGet(gcomp, name='aoflux_code', value=cvalue, isPresent=isPresent, isSet=isSet, rc=rc)

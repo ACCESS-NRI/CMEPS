@@ -68,6 +68,24 @@
        canonical_units: N m-2
        description: med export - atm/ocn meridional surface stress computed in medidator
      #
+     - standard_name: Fiox_taux
+       alias: stress_on_ocn_ice_zonal
+       canonical_units: N m-2
+       description: med export - ice/ocn zonal stress on ocean computed in mediator
+     #
+     - standard_name: Fiox_tauy
+       alias: stress_on_ocn_ice_merid
+       canonical_units: N m-2
+       description: med export - ice/ocn meridional stress on ocean computed in mediator
+     #
+     - standard_name: Fiox_taux_diff
+       canonical_units: N m-2
+       description: med diagnostic - Fiox_taux minus ice-computed Fioi_taux
+     #
+     - standard_name: Fiox_tauy_diff
+       canonical_units: N m-2
+       description: med diagnostic - Fiox_tauy minus ice-computed Fioi_tauy
+     #
      - standard_name: Fwxx_taux
        alias: mean_zonal_moment_flx
        canonical_units: N m-2
@@ -763,6 +781,21 @@
        alias: basal_pressure
        canonical_units: Pa
        description: sea-ice export - ice basal pressure
+     #
+     - standard_name: Si_cdn_ocn
+       alias: ice_ocn_drag_coefficient
+       canonical_units: 1
+       description: ice import to med - ice-ocean drag coefficient
+     #
+     - standard_name: Si_u
+       alias: ice_velocity_zonal
+       canonical_units: m s-1
+       description: ice import to med - ice velocity, zonal
+     #
+     - standard_name: Si_v
+       alias: ice_velocity_merid
+       canonical_units: m s-1
+       description: ice import to med - ice velocity, meridional
      #
      #-----------------------------------
      # section: ocn import to med
