@@ -68,7 +68,6 @@ module med_phases_aofluxes_mod
   private :: med_aofluxes_init_ogrid
   private :: med_aofluxes_init_agrid
   private :: med_aofluxes_init_xgrid
-  private :: med_aofluxes_iostress_diag
   private :: med_aofluxes_map_ogrid2xgrid_input
   private :: med_aofluxes_map_agrid2xgrid_input
   private :: med_aofluxes_map_ogrid2agrid_input
@@ -296,7 +295,7 @@ contains
     use NUOPC           , only : NUOPC_CompAttributeGet
     use ESMF            , only : ESMF_FieldBundleIsCreated
     use med_methods_mod , only : FB_diagnose  => med_methods_FB_diagnose
-    use med_phases_history_mod, only : med_phases_history_write_med
+    use med_phases_history_mod, only : med_phases_history_write_med, med_phases_history_write_med_avg
 
     ! input/output variables
     type(ESMF_GridComp)  :: gcomp
@@ -351,6 +350,8 @@ contains
 
        ! Write mediator aofluxes
        call med_phases_history_write_med(gcomp, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       call med_phases_history_write_med_avg(gcomp, rc=rc)
        if (ChkErr(rc,__LINE__,u_FILE_u)) return
 
        if (dbug_flag > 1) then
@@ -1149,9 +1150,6 @@ contains
              aoflux_out%tauy_i_diff(n) = 0.0_r8
           end if
        end do
-
-       call med_aofluxes_iostress_diag(gcomp, aoflux_in, aoflux_out, rc)
-       if (chkerr(rc,__LINE__,u_FILE_u)) return
     end if
 
     !----------------------------------
@@ -1812,95 +1810,6 @@ end subroutine med_aofluxes_map_ogrid2xgrid_input
     end if
 
   end subroutine set_aoflux_out_pointers
-
-  !================================================================================
-  subroutine med_aofluxes_iostress_diag(gcomp, aoflux_in, aoflux_out, rc)
-
-    ! Log the hemispheric difference between the ice-ocean stress computed in the
-    ! mediator and the stress computed by the ice, as a percentage:
-    !   100 * sum(area*|tau_med - tau_ice|) / sum(area*|tau_ice|)
-    ! over ice-covered cells (where either stress is non-zero). Both stresses are
-    ! per unit ice area, so this is an area-weighted mean over ice-covered cells.
-
-    ! Arguments
-    type(ESMF_GridComp)   , intent(inout) :: gcomp
-    type(aoflux_in_type)  , intent(in)    :: aoflux_in
-    type(aoflux_out_type) , intent(in)    :: aoflux_out
-    integer               , intent(out)   :: rc
-
-    ! Local variables
-    type(InternalState)    :: is_local
-    type(ESMF_VM)          :: vm
-    type(ESMF_Clock)       :: clock
-    type(ESMF_Time)        :: currTime
-    character(len=CS)      :: timestr
-    real(r8), pointer      :: lats(:)
-    integer, parameter     :: nsum = 4
-    real(r8)               :: lsum(nsum,2), gsum(nsum,2) ! (quantity, hemisphere 1=N 2=S)
-    real(r8)               :: lsum1d(2*nsum), gsum1d(2*nsum)
-    real(r8)               :: magdiff, magice, magmed, area
-    real(r8)               :: pct, meanice, meanmed
-    integer                :: n, h
-    character(len=1), parameter :: hemname(2) = (/'N','S'/)
-    character(*), parameter :: subname = '(med_aofluxes_iostress_diag) '
-    !-----------------------------------------------------------------------
-
-    rc = ESMF_SUCCESS
-
-    nullify(is_local%wrap)
-    call ESMF_GridCompGetInternalState(gcomp, is_local, rc)
-    if (chkerr(rc,__LINE__,u_FILE_u)) return
-
-    ! aoflux grid is the ocean grid (compute_iostress requires aoflux_grid = ogrid)
-    lats => is_local%wrap%mesh_info(compocn)%lats
-
-    ! local sums: 1 = area*|diff|, 2 = area*|tau_ice|, 3 = area*|tau_med|, 4 = area
-    lsum(:,:) = 0.0_r8
-    do n = 1,aoflux_in%lsize
-       if (aoflux_in%mask(n) == 0) cycle
-       magice = sqrt(aoflux_in%taux_ice(n)**2 + aoflux_in%tauy_ice(n)**2)
-       magmed = sqrt(aoflux_out%taux_i(n)**2  + aoflux_out%tauy_i(n)**2)
-       if (magice <= 0.0_r8 .and. magmed <= 0.0_r8) cycle  ! no ice
-       magdiff = sqrt(aoflux_out%taux_i_diff(n)**2 + aoflux_out%tauy_i_diff(n)**2)
-       area = aoflux_in%garea(n)
-       if (lats(n) >= 0.0_r8) then
-          h = 1
-       else
-          h = 2
-       end if
-       lsum(1,h) = lsum(1,h) + area*magdiff
-       lsum(2,h) = lsum(2,h) + area*magice
-       lsum(3,h) = lsum(3,h) + area*magmed
-       lsum(4,h) = lsum(4,h) + area
-    end do
-
-    call ESMF_GridCompGet(gcomp, vm=vm, clock=clock, rc=rc)
-    if (chkerr(rc,__LINE__,u_FILE_u)) return
-    lsum1d = reshape(lsum, (/2*nsum/))
-    call ESMF_VMReduce(vm, lsum1d, gsum1d, 2*nsum, ESMF_REDUCE_SUM, 0, rc=rc)
-    if (chkerr(rc,__LINE__,u_FILE_u)) return
-    gsum = reshape(gsum1d, (/nsum,2/))
-
-    if (maintask) then
-       call ESMF_ClockGet(clock, currTime=currTime, rc=rc)
-       if (chkerr(rc,__LINE__,u_FILE_u)) return
-       call ESMF_TimeGet(currTime, timeString=timestr, rc=rc)
-       if (chkerr(rc,__LINE__,u_FILE_u)) return
-       do h = 1,2
-          if (gsum(4,h) > 0.0_r8 .and. gsum(2,h) > 0.0_r8) then
-             pct     = 100.0_r8 * gsum(1,h) / gsum(2,h)
-             meanice = gsum(2,h) / gsum(4,h)
-             meanmed = gsum(3,h) / gsum(4,h)
-             write(logunit,'(a,a,1x,a1,a,f9.3,a,2es12.4,a,es12.4)') trim(subname), trim(timestr), hemname(h), &
-                  ' iostress |med-ice|/|ice| (%) =', pct, &
-                  '  mean |tau| ice,med (N/m2) =', meanice, meanmed, '  ice area (m2) =', gsum(4,h)
-          else
-             write(logunit,'(a,a,1x,a1,a)') trim(subname), trim(timestr), hemname(h), ' iostress: no ice'
-          end if
-       end do
-    end if
-
-  end subroutine med_aofluxes_iostress_diag
 
   !================================================================================
   subroutine fldbun_getfldptr(fldbun, fldname, fldptr, xgrid, rc)

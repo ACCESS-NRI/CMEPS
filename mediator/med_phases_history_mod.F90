@@ -37,6 +37,7 @@ module med_phases_history_mod
   ! Public routines called from post phases
   public :: med_phases_history_write_comp    ! inst, avg, aux for component
   public :: med_phases_history_write_med     ! inst only, med aoflux and ocn albedoes
+  public :: med_phases_history_write_med_avg ! time average of med aoflux on ocn grid
   public :: med_phases_history_write_lnd2glc ! inst only, yearly average of lnd->glc data on lnd grid
 
   ! Private routines
@@ -528,6 +529,141 @@ contains
     end if  ! end of if-active block
 
   end subroutine med_phases_history_write_med
+
+  !===============================================================================
+  subroutine med_phases_history_write_med_avg(gcomp, rc)
+
+    ! Write time-averaged mediator history file for the atm/ocn and ice/ocn fluxes
+    ! computed by the mediator on the ocean grid (FBMed_aoflux_o).
+    ! Controlled by history_option_med_avg and history_n_med_avg (default: none).
+
+    use ESMF      , only : ESMF_FieldBundleIsCreated
+    use med_io_mod, only : med_io_write_time, med_io_define_time
+    use med_internalstate_mod, only : compmed, compocn
+    use med_methods_mod      , only : med_methods_FB_init, med_methods_FB_reset
+    use med_field_info_mod   , only : med_field_info_array_from_names_wtracers
+    use med_constants_mod    , only : czero => med_constants_czero
+
+    ! input/output variables
+    type(ESMF_GridComp)  :: gcomp
+    integer, intent(out) :: rc
+
+    ! local variables
+    type(InternalState) :: is_local
+    type(ESMF_VM)       :: vm
+    type(ESMF_Calendar) :: calendar
+    integer             :: m, fieldCount
+    character(CL)       :: time_units
+    character(CL)       :: hist_file
+    real(r8)            :: time_val
+    real(r8)            :: time_bnds(2)
+    logical             :: write_now
+    character(CL)       :: cvalue
+    character(CL)       :: hist_option
+    integer             :: hist_n
+    logical             :: isPresent, isSet
+    character(ESMF_MAXSTR), allocatable :: fldnames(:)
+    type(med_field_info_type), allocatable :: field_info_array(:)
+    character(len=*), parameter :: subname='(med_phases_history_write_med_avg)'
+    !---------------------------------------
+    rc = ESMF_SUCCESS
+
+    nullify(is_local%wrap)
+    call ESMF_GridCompGetInternalState(gcomp, is_local, rc)
+    if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+    if (.not. avgfiles(compmed)%is_clockset) then
+       call NUOPC_CompAttributeGet(gcomp, name='history_option_med_avg', isPresent=isPresent, isSet=isSet, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       if (isPresent .and. isSet) then
+          call NUOPC_CompAttributeGet(gcomp, name='history_option_med_avg', value=hist_option, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          call NUOPC_CompAttributeGet(gcomp, name='history_n_med_avg', value=cvalue, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          read(cvalue,*) hist_n
+       else
+          hist_option = 'none'
+          hist_n = -999
+       end if
+
+       if (hist_option /= 'none' .and. hist_option /= 'never' .and. &
+            ESMF_FieldBundleIsCreated(is_local%wrap%FBMed_aoflux_o)) then
+          avgfiles(compmed)%alarmname = 'alarm_history_avg_med'
+          call med_phases_history_init_histclock(gcomp, avgfiles(compmed)%clock, &
+               avgfiles(compmed)%alarm, avgfiles(compmed)%alarmname, hist_option, hist_n, rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+          ! Accumulation bundle with the same fields and mesh as FBMed_aoflux_o
+          call ESMF_FieldBundleGet(is_local%wrap%FBMed_aoflux_o, fieldCount=fieldCount, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          allocate(fldnames(fieldCount))
+          call ESMF_FieldBundleGet(is_local%wrap%FBMed_aoflux_o, fieldNameList=fldnames, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          call med_field_info_array_from_names_wtracers(field_names=fldnames, &
+               field_info_array=field_info_array, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          call med_methods_FB_init(avgfiles(compmed)%FBaccum_export, is_local%wrap%flds_scalar_name, &
+               field_info_array=field_info_array, FBgeom=is_local%wrap%FBMed_aoflux_o, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          call med_methods_FB_reset(avgfiles(compmed)%FBaccum_export, czero, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          avgfiles(compmed)%accumcnt_export = 0
+          deallocate(fldnames)
+
+          avgfiles(compmed)%is_active = .true.
+       else
+          avgfiles(compmed)%is_active = .false.
+       end if
+       avgfiles(compmed)%is_clockset = .true.
+    end if
+
+    if (avgfiles(compmed)%is_active) then
+
+       call med_phases_history_query_ifwrite(gcomp, avgfiles(compmed)%clock, avgfiles(compmed)%alarmname, &
+            write_now, rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+       call med_phases_history_fldbun_accum(is_local%wrap%FBMed_aoflux_o, &
+            avgfiles(compmed)%FBaccum_export, avgfiles(compmed)%accumcnt_export, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+       if (write_now) then
+          call med_phases_history_fldbun_average(avgfiles(compmed)%FBaccum_export, &
+               avgfiles(compmed)%accumcnt_export, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+          call med_phases_history_set_timeinfo(gcomp, avgfiles(compmed)%clock, avgfiles(compmed)%alarmname, &
+               time_val, time_bnds, time_units, hist_file, doavg=.true., compname='med', rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+          call ESMF_GridCompGet(gcomp, vm=vm, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          call med_io_wopen(hist_file, avgfiles(compmed)%io_file, vm, rc, clobber=.true.)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          do m = 1,2
+             if (whead(m)) then
+                call ESMF_ClockGet(avgfiles(compmed)%clock, calendar=calendar, rc=rc)
+                if (ChkErr(rc,__LINE__,u_FILE_u)) return
+                call med_io_define_time(avgfiles(compmed)%io_file, time_units, calendar, rc=rc)
+                if (ChkErr(rc,__LINE__,u_FILE_u)) return
+             else
+                call med_io_enddef(avgfiles(compmed)%io_file)
+                call med_io_write_time(avgfiles(compmed)%io_file, time_val, time_bnds, nt=1, rc=rc)
+                if (ChkErr(rc,__LINE__,u_FILE_u)) return
+             end if
+             call med_io_write(avgfiles(compmed)%io_file, avgfiles(compmed)%FBaccum_export, whead(m), wdata(m), &
+                  is_local%wrap%nx(compocn), is_local%wrap%ny(compocn), nt=1, pre='Med_aoflux_ocn', rc=rc)
+             if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          end do
+          call med_io_close(avgfiles(compmed)%io_file, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+          call med_methods_FB_reset(avgfiles(compmed)%FBaccum_export, czero, rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       end if
+    end if
+
+  end subroutine med_phases_history_write_med_avg
 
   !===============================================================================
   subroutine med_phases_history_write_lnd2glc(gcomp, fldbun_lnd, rc, fldbun_glc)
