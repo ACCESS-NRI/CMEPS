@@ -95,6 +95,7 @@ contains
     ! local variables
     type(InternalState) :: is_local
     integer             :: n
+    real(r8), pointer   :: ifrac(:), Foxx_taux(:), Foxx_tauy(:), Fiox_taux(:), Fiox_tauy(:)
     real(r8)            :: glob_area_inv
     real(r8), pointer   :: tocn(:)
     real(r8), pointer   :: rain(:), hrain(:)
@@ -160,6 +161,29 @@ contains
          fldList, &
          FBMed1=is_local%wrap%FBMed_aoflux_o, rc=rc)
     if (ChkErr(rc,__LINE__,u_FILE_u)) return
+
+    !---------------------------------------
+    !--- ice-ocean stress computed in the mediator (compute_iostress)
+    !---------------------------------------
+    ! Foxx_tau* also has a merge entry from the mediator (Faox_tau* weighted by ofrac),
+    ! and merge entries are stored one per source component, so the mediator's
+    ! ice-ocean stress (Fiox_tau*, per unit ice area) is added here, weighted by ifrac
+    if (is_local%wrap%compute_iostress) then
+       call FB_GetFldPtr(is_local%wrap%FBFrac(compocn), 'ifrac', ifrac, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       call FB_GetFldPtr(is_local%wrap%FBExp(compocn), 'Foxx_taux', Foxx_taux, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       call FB_GetFldPtr(is_local%wrap%FBExp(compocn), 'Foxx_tauy', Foxx_tauy, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       call FB_GetFldPtr(is_local%wrap%FBMed_aoflux_o, 'Fiox_taux', Fiox_taux, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       call FB_GetFldPtr(is_local%wrap%FBMed_aoflux_o, 'Fiox_tauy', Fiox_tauy, rc=rc)
+       if (ChkErr(rc,__LINE__,u_FILE_u)) return
+       do n = 1,size(Foxx_taux)
+          Foxx_taux(n) = Foxx_taux(n) + ifrac(n)*Fiox_taux(n)
+          Foxx_tauy(n) = Foxx_tauy(n) + ifrac(n)*Fiox_tauy(n)
+       end do
+    end if
 
     !---------------------------------------
     !--- custom calculations

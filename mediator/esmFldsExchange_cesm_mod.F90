@@ -2048,14 +2048,14 @@ contains
              call addmap_from(compice, 'Fioi_tauy', compocn, mapfcopy, 'unset', 'unset')
           end if
           if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_taux', rc=rc)) then
-             call addmrg_to(compocn, 'Foxx_taux', &
-                  mrg_from=compmed, mrg_fld='Fiox_taux', mrg_type='merge', mrg_fracname='ifrac')
+             ! ifrac*Fiox_taux is added in med_phases_prep_ocn: merge entries are one per
+             ! source component, so a second compmed entry would replace this one
              call addmrg_to(compocn, 'Foxx_taux', &
                   mrg_from=compmed, mrg_fld='Faox_taux', mrg_type='merge', mrg_fracname='ofrac')
           end if
           if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_tauy', rc=rc)) then
-             call addmrg_to(compocn, 'Foxx_tauy', &
-                  mrg_from=compmed, mrg_fld='Fiox_tauy', mrg_type='merge', mrg_fracname='ifrac')
+             ! ifrac*Fiox_tauy is added in med_phases_prep_ocn: merge entries are one per
+             ! source component, so a second compmed entry would replace this one
              call addmrg_to(compocn, 'Foxx_tauy', &
                   mrg_from=compmed, mrg_fld='Faox_tauy', mrg_type='merge', mrg_fracname='ofrac')
           end if
