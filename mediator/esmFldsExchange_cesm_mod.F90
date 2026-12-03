@@ -2016,14 +2016,19 @@ contains
     ! to ocn: merge zonal and meridional surface stress from ice and (atm or med)
     ! ---------------------------------------------------------------------
     if (is_local%wrap%compute_iostress) then
-       ! ice-ocean stress computed in the mediator (med_phases_aofluxes_mod) from the
-       ! ice-ocean drag coefficient and ice and ocean velocities
+       ! The ocean computes the ice-ocean stress (implicitly) from the ice-ocean drag
+       ! coefficient and the ice velocity, so Foxx_tau* is only the atm-ocean stress
+       ! weighted by ofrac. The mediator also computes the ice-ocean stress
+       ! (med_phases_aofluxes_mod) from the ice and ocean velocities, as a diagnostic.
        if (phase == 'advertise') then
           call addfld_to(compocn , 'Foxx_taux')
           call addfld_to(compocn , 'Foxx_tauy')
           call addfld_from(compice , 'Si_cdn_ocn')
           call addfld_from(compice , 'Si_u')
           call addfld_from(compice , 'Si_v')
+          call addfld_to(compocn , 'Si_cdn_ocn')
+          call addfld_to(compocn , 'Si_u')
+          call addfld_to(compocn , 'Si_v')
           call addfld_aoflux('Faox_taux')
           call addfld_aoflux('Faox_tauy')
           call addfld_aoflux('Fiox_taux')
@@ -2040,6 +2045,13 @@ contains
              call addmap_from(compice, 'Si_cdn_ocn', compocn, mapfcopy, 'unset', 'unset')
              call addmap_from(compice, 'Si_u'      , compocn, mapfcopy, 'unset', 'unset')
              call addmap_from(compice, 'Si_v'      , compocn, mapfcopy, 'unset', 'unset')
+             if ( fldchk(is_local%wrap%FBexp(compocn), 'Si_cdn_ocn', rc=rc) .and. &
+                  fldchk(is_local%wrap%FBexp(compocn), 'Si_u'      , rc=rc) .and. &
+                  fldchk(is_local%wrap%FBexp(compocn), 'Si_v'      , rc=rc)) then
+                call addmrg_to(compocn, 'Si_cdn_ocn', mrg_from=compice, mrg_fld='Si_cdn_ocn', mrg_type='copy')
+                call addmrg_to(compocn, 'Si_u'      , mrg_from=compice, mrg_fld='Si_u'      , mrg_type='copy')
+                call addmrg_to(compocn, 'Si_v'      , mrg_from=compice, mrg_fld='Si_v'      , mrg_type='copy')
+             end if
           end if
           ! ice-computed stress mapped for the diagnostic difference only (not merged)
           if ( fldchk(is_local%wrap%FBimp(compice,compice), 'Fioi_taux', rc=rc) .and. &
@@ -2048,14 +2060,12 @@ contains
              call addmap_from(compice, 'Fioi_tauy', compocn, mapfcopy, 'unset', 'unset')
           end if
           if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_taux', rc=rc)) then
-             ! ifrac*Fiox_taux is added in med_phases_prep_ocn: merge entries are one per
-             ! source component, so a second compmed entry would replace this one
+             ! the ice-ocean stress is applied by the ocean
              call addmrg_to(compocn, 'Foxx_taux', &
                   mrg_from=compmed, mrg_fld='Faox_taux', mrg_type='merge', mrg_fracname='ofrac')
           end if
           if ( fldchk(is_local%wrap%FBexp(compocn), 'Foxx_tauy', rc=rc)) then
-             ! ifrac*Fiox_tauy is added in med_phases_prep_ocn: merge entries are one per
-             ! source component, so a second compmed entry would replace this one
+             ! the ice-ocean stress is applied by the ocean
              call addmrg_to(compocn, 'Foxx_tauy', &
                   mrg_from=compmed, mrg_fld='Faox_tauy', mrg_type='merge', mrg_fracname='ofrac')
           end if
