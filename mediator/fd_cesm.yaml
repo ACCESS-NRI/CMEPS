@@ -824,10 +824,18 @@
        canonical_units: m m-1
        description: ocn import to med
      #
+     - standard_name: So_dhdxc
+       canonical_units: m m-1
+       description: Sea-surface slope along grid i at the C-grid east face
+     #
      - standard_name: So_dhdy
        alias: sea_surface_slope_merid
        canonical_units: m m-1
        description: ocn import to med
+     #
+     - standard_name: So_dhdyc
+       canonical_units: m m-1
+       description: Sea-surface slope along grid j at the C-grid north face
      #
      - standard_name: So_duu10n
        canonical_units: m2 s-2
@@ -891,6 +899,10 @@
        canonical_units: m
        description: ocn import to med
      #
+     - standard_name: So_uc
+       canonical_units: m s-1
+       description: Ocean current along grid i at the C-grid east face
+     #
      - standard_name: So_ustar
        canonical_units: m s-1
        description: ocn import to med
@@ -899,6 +911,10 @@
        alias: ocn_current_merid
        canonical_units: m s-1
        description: ocn import to med
+     #
+     - standard_name: So_vc
+       canonical_units: m s-1
+       description: Ocean current along grid j at the C-grid north face
      #
      #-----------------------------------
      # section: ocn export from med (computed in med)

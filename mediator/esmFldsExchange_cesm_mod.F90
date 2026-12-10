@@ -145,6 +145,8 @@ contains
     character(len=CL)   :: ocn_mesh_name
     character(len=CL)   :: cvalue
     character(len=CS)   :: mrgfld_source
+    character(len=CS)   :: ocn_to_ice_fields(4), ocn_to_ice_field
+    logical             :: cgrid_ocn_to_ice, ocn_to_ice_connected(4)
     logical             :: wav_coupling_to_cice
     logical             :: ocn2glc_coupling
     logical             :: forr_rofl_glc_merged_to_ocn
@@ -2940,52 +2942,60 @@ contains
        end if
     end if
     ! ---------------------------------------------------------------------
-    ! to ice: zonal sea water velocity from ocn
-    ! to ice: meridional sea water velocity from ocn
+    ! to ice: sea surface currents and slopes from ocn
     ! ---------------------------------------------------------------------
-    if (phase == 'advertise') then
-       call addfld_from(compocn, 'So_u')
-       call addfld_to(compice, 'So_u')
-    else
-       if ( fldchk(is_local%wrap%FBexp(compice)        , 'So_u', rc=rc) .and. &
-            fldchk(is_local%wrap%FBImp(compocn,compocn), 'So_u', rc=rc)) then
-          call addmap_from(compocn, 'So_u', compice, mapfcopy , 'unset', 'unset')
-          call addmrg_to(compice, 'So_u', mrg_from=compocn, mrg_fld='So_u', mrg_type='copy')
+    cgrid_ocn_to_ice = .false.
+    call NUOPC_CompAttributeGet(gcomp, name='grid_ocn', value=cvalue, &
+         isPresent=isPresent, isSet=isSet, rc=rc)
+    if (ChkErr(rc,__LINE__,u_FILE_u)) return
+    if (isPresent .and. isSet) then
+       if (trim(cvalue) /= 'A' .and. trim(cvalue) /= 'C') then
+          call shr_log_error(trim(subname)//' grid_ocn must be A or C, got '//trim(cvalue), rc=rc)
+          return
        end if
+       cgrid_ocn_to_ice = trim(cvalue) == 'C'
     end if
-    if (phase == 'advertise') then
-       call addfld_from(compocn, 'So_v')
-       call addfld_to(compice, 'So_v')
-    else
-       if ( fldchk(is_local%wrap%FBexp(compice)        , 'So_v', rc=rc) .and. &
-            fldchk(is_local%wrap%FBImp(compocn,compocn), 'So_v', rc=rc)) then
-          call addmap_from(compocn, 'So_v', compice, mapfcopy , 'unset', 'unset')
-          call addmrg_to(compice, 'So_v', mrg_from=compocn, mrg_fld='So_v', mrg_type='copy')
+
+    if (cgrid_ocn_to_ice) then
+       ! The two components share a grid, with i on east faces and j on north faces.
+       ocn_to_ice_fields = [character(len=CS) :: 'So_uc', 'So_vc', 'So_dhdxc', 'So_dhdyc']
+       if (phase == 'advertise') then
+          ! The atmosphere-ocean fluxes and waves still use the center currents.
+          call addfld_from(compocn, 'So_u')
+          call addfld_from(compocn, 'So_v')
        end if
+    else
+       ocn_to_ice_fields = [character(len=CS) :: 'So_u', 'So_v', 'So_dhdx', 'So_dhdy']
     end if
-    ! ---------------------------------------------------------------------
-    ! to ice: zonal sea surface slope from ocn
-    ! to ice: meridional sea surface slope from ocn
-    ! ---------------------------------------------------------------------
+
     if (phase == 'advertise') then
-       call addfld_from(compocn, 'So_dhdx')
-       call addfld_to(compice, 'So_dhdx')
+       do n = 1, size(ocn_to_ice_fields)
+          call addfld_from(compocn, trim(ocn_to_ice_fields(n)))
+          call addfld_to(compice, trim(ocn_to_ice_fields(n)))
+       end do
     else
-       if ( fldchk(is_local%wrap%FBexp(compice)        , 'So_dhdx', rc=rc) .and. &
-            fldchk(is_local%wrap%FBImp(compocn,compocn), 'So_dhdx', rc=rc)) then
-          call addmap_from(compocn, 'So_dhdx', compice, mapfcopy , 'unset', 'unset')
-          call addmrg_to(compice, 'So_dhdx', mrg_from=compocn, mrg_fld='So_dhdx', mrg_type='copy')
-       end if
-    end if
-    if (phase == 'advertise') then
-       call addfld_from(compocn, 'So_dhdy')
-       call addfld_to(compice, 'So_dhdy')
-    else
-       if ( fldchk(is_local%wrap%FBexp(compice)        , 'So_dhdy', rc=rc) .and. &
-            fldchk(is_local%wrap%FBImp(compocn,compocn), 'So_dhdy', rc=rc)) then
-          call addmap_from(compocn, 'So_dhdy', compice, mapfcopy , 'unset', 'unset')
-          call addmrg_to(compice, 'So_dhdy', mrg_from=compocn, mrg_fld='So_dhdy', mrg_type='copy')
-       end if
+       ! Check the complete C-grid set before adding any face-field routes.
+       do n = 1, size(ocn_to_ice_fields)
+          ocn_to_ice_field = ocn_to_ice_fields(n)
+          ocn_to_ice_connected(n) = fldchk(is_local%wrap%FBexp(compice), trim(ocn_to_ice_field), rc=rc)
+          if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          if (ocn_to_ice_connected(n)) then
+             ocn_to_ice_connected(n) = fldchk(is_local%wrap%FBImp(compocn,compocn), trim(ocn_to_ice_field), rc=rc)
+             if (ChkErr(rc,__LINE__,u_FILE_u)) return
+          end if
+          if (cgrid_ocn_to_ice .and. .not. ocn_to_ice_connected(n)) then
+             call shr_log_error(trim(subname)//' grid_ocn=C requires connected ocean-to-ice field '// &
+                  trim(ocn_to_ice_field), rc=rc)
+             return
+          end if
+       end do
+       do n = 1, size(ocn_to_ice_fields)
+          if (.not. ocn_to_ice_connected(n)) cycle
+          ocn_to_ice_field = ocn_to_ice_fields(n)
+          call addmap_from(compocn, trim(ocn_to_ice_field), compice, mapfcopy, 'unset', 'unset')
+          call addmrg_to(compice, trim(ocn_to_ice_field), mrg_from=compocn, &
+               mrg_fld=trim(ocn_to_ice_field), mrg_type='copy')
+       end do
     end if
     ! ---------------------------------------------------------------------
     ! to ice: ocean melt and freeze potential from ocn
