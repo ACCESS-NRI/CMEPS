@@ -681,6 +681,14 @@
        canonical_units: N m-2
        description: ice import to med - ice ocean meridional stress
      #
+     - standard_name: Fioi_tauxc
+       canonical_units: N m-2
+       description: Ice stress on the ocean along grid i at the C-grid east face, per ocean area
+     #
+     - standard_name: Fioi_tauyc
+       canonical_units: N m-2
+       description: Ice stress on the ocean along grid j at the C-grid north face, per ocean area
+     #
      - standard_name: Si_anidf
        alias: inst_ice_ir_dif_albedo
        canonical_units: 1

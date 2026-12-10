@@ -138,7 +138,7 @@ contains
 
     ! local variables:
     type(InternalState) :: is_local
-    integer             :: n, ns
+    integer             :: n, ns, ios
     character(len=CL)   :: atm_mesh_name
     character(len=CL)   :: lnd_mesh_name
     character(len=CL)   :: ice_mesh_name
@@ -147,6 +147,12 @@ contains
     character(len=CS)   :: mrgfld_source
     character(len=CS)   :: ocn_to_ice_fields(4), ocn_to_ice_field
     logical             :: cgrid_ocn_to_ice, ocn_to_ice_connected(4)
+    logical             :: ice_ocn_stress_cgrid, stress_connected
+    character(len=CS)   :: stress_field
+    character(len=CS), parameter :: ice_stress_fields(4) = &
+         [character(len=CS) :: 'Fioi_taux', 'Fioi_tauy', 'Fioi_tauxc', 'Fioi_tauyc']
+    character(len=CS), parameter :: total_stress_fields(2) = &
+         [character(len=CS) :: 'Foxx_taux', 'Foxx_tauy']
     logical             :: wav_coupling_to_cice
     logical             :: ocn2glc_coupling
     logical             :: forr_rofl_glc_merged_to_ocn
@@ -173,6 +179,19 @@ contains
     nullify(is_local%wrap)
     call ESMF_GridCompGetInternalState(gcomp, is_local, rc)
     if (chkerr(rc,__LINE__,u_FILE_u)) return
+
+    ! Shared by CICE, CMEPS, and MOM6 through ALLCOMP_attributes.
+    ice_ocn_stress_cgrid = .false.
+    call NUOPC_CompAttributeGet(gcomp, name='ice_ocn_stress_cgrid', value=cvalue, &
+         isPresent=isPresent, isSet=isSet, rc=rc)
+    if (ChkErr(rc,__LINE__,u_FILE_u)) return
+    if (isPresent .and. isSet) then
+       read(cvalue, *, iostat=ios) ice_ocn_stress_cgrid
+       if (ios /= 0) then
+          call shr_log_error(trim(subname)//' ice_ocn_stress_cgrid must be a logical value', rc=rc)
+          return
+       end if
+    end if
 
     if (phase == 'advertise') then
 
@@ -2045,6 +2064,59 @@ contains
           end if
           call addmrg_to(compocn, 'Foxx_tauy', &
                mrg_from=compmed, mrg_fld='Faox_tauy', mrg_type='merge', mrg_fracname='ofrac')
+       end if
+    end if
+    ! ---------------------------------------------------------------------
+    ! to ocn: ice stress for native E/N coupling
+    ! ---------------------------------------------------------------------
+    if (ice_ocn_stress_cgrid) then
+       if (phase == 'advertise') then
+          do n = 1, size(ice_stress_fields)
+             if (n > size(total_stress_fields)) call addfld_from(compice, trim(ice_stress_fields(n)))
+             call addfld_to(compocn, trim(ice_stress_fields(n)))
+          end do
+       else
+          if (.not. is_local%wrap%med_coupling_active(compice,compocn)) then
+             call shr_log_error(trim(subname)//' ice_ocn_stress_cgrid requires active ice-to-ocean coupling', rc=rc)
+             return
+          end if
+          ! Require the complete exchange before adding any of these routes.
+          do n = 1, size(ice_stress_fields)
+             stress_field = ice_stress_fields(n)
+             stress_connected = fldchk(is_local%wrap%FBexp(compocn), trim(stress_field), rc=rc)
+             if (ChkErr(rc,__LINE__,u_FILE_u)) return
+             if (stress_connected) then
+                stress_connected = fldchk(is_local%wrap%FBImp(compice,compice), trim(stress_field), rc=rc)
+                if (ChkErr(rc,__LINE__,u_FILE_u)) return
+             end if
+             if (.not. stress_connected) then
+                call shr_log_error(trim(subname)//' ice_ocn_stress_cgrid requires connected ice-to-ocean field '// &
+                     trim(stress_field), rc=rc)
+                return
+             end if
+          end do
+          ! The total-stress routes above also map the two centre ice stresses.
+          do n = 1, size(total_stress_fields)
+             if (.not. fldchk(is_local%wrap%FBexp(compocn), trim(total_stress_fields(n)), rc=rc)) then
+                if (ChkErr(rc,__LINE__,u_FILE_u)) return
+                call shr_log_error(trim(subname)//' ice_ocn_stress_cgrid requires connected total stress '// &
+                     trim(total_stress_fields(n)), rc=rc)
+                return
+             end if
+          end do
+
+          ! Use the same centre ice fraction as in the total stress merger.
+          do n = 1, size(total_stress_fields)
+             stress_field = ice_stress_fields(n)
+             call addmrg_to(compocn, trim(stress_field), mrg_from=compice, mrg_fld=trim(stress_field), &
+                  mrg_type='copy_with_weights', mrg_fracname='ifrac')
+          end do
+          ! CICE has already weighted the native face stresses by face ice fraction.
+          do n = size(total_stress_fields)+1, size(ice_stress_fields)
+             stress_field = ice_stress_fields(n)
+             call addmap_from(compice, trim(stress_field), compocn, mapfcopy, 'unset', 'unset')
+             call addmrg_to(compocn, trim(stress_field), mrg_from=compice, mrg_fld=trim(stress_field), mrg_type='copy')
+          end do
        end if
     end if
     ! ---------------------------------------------------------------------
